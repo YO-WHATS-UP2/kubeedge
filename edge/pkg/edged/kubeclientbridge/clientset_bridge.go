@@ -30,24 +30,44 @@ import (
 	fakecoordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1/fake"
 	corev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	fakecorev1 "k8s.io/client-go/kubernetes/typed/core/v1/fake"
+	nodev1 "k8s.io/client-go/kubernetes/typed/node/v1"
+	fakenodev1 "k8s.io/client-go/kubernetes/typed/node/v1/fake"
 	storagev1 "k8s.io/client-go/kubernetes/typed/storage/v1"
 	fakestoragev1 "k8s.io/client-go/kubernetes/typed/storage/v1/fake"
 
 	kecoordinationv1 "github.com/kubeedge/kubeedge/edge/pkg/edged/kubeclientbridge/typed/coordination/v1"
 	kecorev1 "github.com/kubeedge/kubeedge/edge/pkg/edged/kubeclientbridge/typed/core/v1"
+	kenodev1 "github.com/kubeedge/kubeedge/edge/pkg/edged/kubeclientbridge/typed/node/v1"
 	kestoragev1 "github.com/kubeedge/kubeedge/edge/pkg/edged/kubeclientbridge/typed/storage/v1"
 	"github.com/kubeedge/kubeedge/edge/pkg/metamanager/client"
 )
 
 // NewSimpleClientset is new interface
 func NewSimpleClientset(metaClient client.CoreInterface) clientset.Interface {
-	return &Clientset{*fakekube.NewSimpleClientset(), metaClient}
+	return &Clientset{Clientset: *fakekube.NewSimpleClientset(), MetaClient: metaClient}
 }
 
 // Clientset extends Clientset
 type Clientset struct {
 	fakekube.Clientset
 	MetaClient client.CoreInterface
+
+	// RuntimeClassSource backs NodeV1().RuntimeClasses(). When nil, NodeV1()
+	// keeps its previous behaviour of falling through to the embedded fake.
+	RuntimeClassSource kenodev1.RuntimeClassSource
+}
+
+// NodeV1 retrieves the NodeV1Client. kubelet builds its runtimeclass.Manager over
+// this group, so leaving it unbridged makes every RuntimeClass lookup fail with
+// NotFound and blocks sandbox creation for pods that set spec.runtimeClassName.
+func (c *Clientset) NodeV1() nodev1.NodeV1Interface {
+	if c.RuntimeClassSource == nil {
+		return &fakenodev1.FakeNodeV1{Fake: &c.Fake}
+	}
+	return &kenodev1.NodeV1Bridge{
+		FakeNodeV1: fakenodev1.FakeNodeV1{Fake: &c.Fake},
+		Source:     c.RuntimeClassSource,
+	}
 }
 
 // CoreV1 retrieves the CoreV1Client
